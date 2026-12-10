@@ -1,0 +1,63 @@
+name: build-firmware
+
+# كل مرة تعمل push على main، جيت هاب يبني الفيرموير وينشر release جديد
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'README.md'
+      - '.gitignore'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read FW_VERSION from the sketch
+        id: ver
+        run: |
+          V=$(sed -n 's/^#define[[:space:]]\+FW_VERSION[[:space:]]\+"\([^"]*\)".*/\1/p' firmware/wellfi_node/wellfi_node.ino | head -1)
+          if [ -z "$V" ]; then echo "FW_VERSION not found"; exit 1; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "version = $V"
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v1
+
+      - name: Install ESP32 core and U8g2
+        run: |
+          arduino-cli config init --overwrite
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@4.0.0
+          arduino-cli lib install U8g2@2.36.19
+
+      - name: Compile
+        run: |
+          arduino-cli compile \
+            --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashSize=4M,PartitionScheme=no_fs" \
+            --output-dir build \
+            firmware/wellfi_node
+
+      - name: Prepare release files
+        run: |
+          cp build/wellfi_node.ino.bin build/firmware.bin
+          echo "${{ steps.ver.outputs.version }}" > build/version.txt
+          ls -l build
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: v${{ steps.ver.outputs.version }}
+          body: "Auto build from commit ${{ github.sha }}"
+          files: |
+            build/firmware.bin
+            build/version.txt
+          make_latest: true
